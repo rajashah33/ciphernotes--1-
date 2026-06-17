@@ -1,0 +1,11 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Build, Deploy & Launch App",
+            "type": "node", // General placeholder type to trigger preLaunchTask
+            "request": "launch",
+            "preLaunchTask": "VS Code: Build & Run on Device"
+        }
+    ]
+}

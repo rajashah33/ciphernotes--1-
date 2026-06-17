@@ -1,0 +1,63 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Gradle: Build Debug APK",
+            "type": "shell",
+            "command": "${workspaceFolder}/gradlew",
+            "args": [
+                "assembleDebug"
+            ],
+            "windows": {
+                "command": "${workspaceFolder}\\gradlew.bat"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Gradle: Install App on Device",
+            "type": "shell",
+            "command": "${workspaceFolder}/gradlew",
+            "args": [
+                "installDebug"
+            ],
+            "windows": {
+                "command": "${workspaceFolder}\\gradlew.bat"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ADB: Launch Activity",
+            "type": "shell",
+            "command": "adb",
+            "args": [
+                "shell",
+                "am",
+                "start",
+                "-n",
+                "com.aistudio.ciphernotes.vdfbax/com.example.MainActivity",
+                "-a",
+                "android.intent.action.MAIN",
+                "-c",
+                "android.intent.category.LAUNCHER"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "VS Code: Build & Run on Device",
+            "dependsOn": [
+                "Gradle: Install App on Device",
+                "ADB: Launch Activity"
+            ],
+            "dependsOrder": "sequence",
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}
