@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CipherNotes - Privacy Policy</title>
+    <style>
+        body { font-family: Arial, sans-serif; line-height: 1.6; max-width: 800px; margin: 40px auto; padding: 0 20px; color: #333; }
+        h1 { color: #1a73e8; }
+    </style>
+</head>
+<body>
+    <h1>CipherNotes Homepage & Privacy Policy</h1>
+    <p>Welcome to CipherNotes (com.aistudio.ciphernotes.vdfbax). We value your privacy and aim to be transparent about how we manage your data.</p>
+    
+    <h2>How We Use Google User Data</h2>
+    <p>CipherNotes requests access to your Google Drive strictly to allow you to back up and sync your notes. We only access files created or selected by our application. We do not transmit, sell, or share your data with any third parties; your notes remain entirely between your device and your personal Google Drive storage.</p>
+
+    <h2>Contact Us</h2>
+    <p>If you have any questions or support requests, please contact us at: rajashah33@gmail.com</p>
+</body>
+</html>
