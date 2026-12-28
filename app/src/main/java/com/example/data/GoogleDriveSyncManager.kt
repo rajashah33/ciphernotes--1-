@@ -27,6 +27,13 @@ class GoogleDriveSyncManager(
     private val context: Context,
     private val securityManager: SecurityManager
 ) {
+    val driveBackupPath: String
+        get() = if (isSandboxMode) {
+            File(context.filesDir, "gdrive_sandbox").absolutePath
+        } else {
+            "Google Drive / zipher2.0_Backups"
+        }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -50,7 +57,9 @@ class GoogleDriveSyncManager(
         callback: (Boolean) -> Unit
     ) {
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file")))
+            .setRequestedScopes(
+                listOf(Scope("https://www.googleapis.com/auth/drive.file"))
+            )
             .build()
 
         Identity.getAuthorizationClient(activity)
@@ -111,7 +120,67 @@ class GoogleDriveSyncManager(
             null,
             System.currentTimeMillis() + 55 * 60 * 1000
         )
-        callback?.invoke(true)
+        securityManager.clearDriveAccountEmail()
+        fetchAccountEmail(accessToken) {
+            callback?.invoke(true)
+        }
+    }
+
+    fun fetchConnectedAccountEmail(onComplete: (String?) -> Unit) {
+        val accessToken = securityManager.getDriveAccessToken()
+        if (accessToken.isNullOrBlank() || accessToken == "sandbox_token") {
+            onComplete(securityManager.getDriveAccountEmail())
+            return
+        }
+
+        fetchAccountEmail(accessToken, onComplete)
+    }
+
+    private fun fetchAccountEmail(accessToken: String, onComplete: (String?) -> Unit) {
+        val request = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/about?fields=user%28emailAddress%29")
+            .header("Authorization", "Bearer $accessToken")
+            .build()
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Log.e("GDriveSync", "Could not retrieve the connected Google account email from Drive", e)
+                onComplete(null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                var accountEmail: String? = null
+                try {
+                    response.use {
+                        if (!it.isSuccessful) {
+                            Log.e(
+                                "GDriveSync",
+                                "Could not retrieve the connected Google account email from Drive: HTTP ${it.code}"
+                            )
+                        } else {
+                            val responseBody = it.body?.string().orEmpty()
+                            try {
+                                val email = JSONObject(responseBody)
+                                    .optJSONObject("user")
+                                    ?.optString("emailAddress", "")
+                                    ?.takeIf(String::isNotBlank)
+                                if (email == null) {
+                                    Log.w("GDriveSync", "Drive account response did not include an email")
+                                } else {
+                                    accountEmail = email
+                                    securityManager.saveDriveAccountEmail(email)
+                                }
+                            } catch (e: org.json.JSONException) {
+                                Log.e("GDriveSync", "Could not parse the connected Google account email from Drive", e)
+                            }
+                        }
+                    }
+                } catch (e: IOException) {
+                    Log.e("GDriveSync", "Could not read the Drive account email response", e)
+                } finally {
+                    onComplete(accountEmail)
+                }
+            }
+        })
     }
 
     private suspend fun getFreshestAccessToken(): String? = withContext(Dispatchers.IO) {
@@ -185,17 +254,41 @@ class GoogleDriveSyncManager(
 
     // Upload note file to Drive
     // If driveFileId is provided, it updates it. Else searches for same name, or uploads as new.
-    suspend fun uploadZipFile(file: File, remoteFileId: String? = null): String? = withContext(Dispatchers.IO) {
-        Log.d("GDriveSync", "Uploading file: ${file.name}")
+    suspend fun uploadZipFile(
+        file: File,
+        remoteFileId: String? = null,
+        remoteFileName: String = file.name
+    ): String? = withContext(Dispatchers.IO) {
+        val uploadName = File(remoteFileName).name
+        if (uploadName.isBlank() || uploadName == "." || uploadName == "..") {
+            Log.e("GDriveSync", "Refusing invalid remote filename: $remoteFileName")
+            return@withContext null
+        }
+        Log.d("GDriveSync", "Uploading file as: $uploadName")
         if (isSandboxMode) {
             // Simulator Mode: copy file to clean cloud-sandbox folder in local storage
             val sandboxDir = File(context.filesDir, "gdrive_sandbox")
             if (!sandboxDir.exists()) sandboxDir.mkdirs()
-            val destination = File(sandboxDir, file.name)
+            val destination = File(sandboxDir, uploadName)
+            val existingDestination = remoteFileId?.let { id ->
+                sandboxDir.listFiles()?.firstOrNull {
+                    "sandbox_file_${it.name.hashCode()}" == id
+                }
+            }
             try {
                 file.copyTo(destination, overwrite = true)
+                if (
+                    existingDestination != null &&
+                    existingDestination.absolutePath != destination.absolutePath &&
+                    !existingDestination.delete() &&
+                    existingDestination.exists()
+                ) {
+                    destination.delete()
+                    Log.e("GDriveSync", "Could not rename existing sandbox backup")
+                    return@withContext null
+                }
                 Log.d("GDriveSync", "Sandbox upload success: ${destination.absolutePath}")
-                return@withContext "sandbox_file_${file.name.hashCode()}"
+                return@withContext "sandbox_file_${uploadName.hashCode()}"
             } catch (e: Exception) {
                 Log.e("GDriveSync", "Sandbox upload failed", e)
                 return@withContext null
@@ -209,7 +302,7 @@ class GoogleDriveSyncManager(
             // Construct Google Drive Multipart request
             val boundary = "zipher2.0Boundary"
             val metadata = JSONObject().apply {
-                put("name", file.name)
+                put("name", uploadName)
                 // If remoteFileId is not set, we add it to our backup folder
                 if (remoteFileId == null) {
                     put("parents", JSONArray().put(folderId))
@@ -266,6 +359,40 @@ class GoogleDriveSyncManager(
             Log.e("GDriveSync", "Exception in GDrive upload", e)
         }
         return@withContext null
+    }
+
+    suspend fun deleteRemoteFile(remoteFileId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!securityManager.hasDriveAccess()) {
+            Log.e("GDriveSync", "Cannot delete Drive file without an active Drive connection")
+            return@withContext false
+        }
+
+        if (securityManager.getDriveAccessToken() == "sandbox_token") {
+            val sandboxDir = File(context.filesDir, "gdrive_sandbox")
+            val destination = sandboxDir.listFiles()
+                ?.firstOrNull { "sandbox_file_${it.name.hashCode()}" == remoteFileId }
+                ?: return@withContext true
+            return@withContext destination.delete() || !destination.exists()
+        }
+
+        val token = getFreshestAccessToken() ?: return@withContext false
+        val request = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$remoteFileId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful || response.code == 404) {
+                    return@withContext true
+                }
+                Log.e("GDriveSync", "Remote delete failed with: ${response.code} -> ${response.body?.string().orEmpty()}")
+            }
+        } catch (e: Exception) {
+            Log.e("GDriveSync", "Exception deleting Drive file", e)
+        }
+        return@withContext false
     }
 
     // Download note file from Drive to a target local location

@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import android.os.Build
+import android.os.Environment
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +15,10 @@ import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.AesKeyStrength
 import net.lingala.zip4j.model.enums.EncryptionMethod
 import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 class NoteRepository(
@@ -21,9 +27,73 @@ class NoteRepository(
     private val syncManager: GoogleDriveSyncManager,
     private val securityManager: SecurityManager
 ) {
-    // Standard secure notes directory
-    private val secureNotesDir = File(context.filesDir, "notes_secure").apply {
+    private val privateSecureNotesDir = File(context.filesDir, "notes_secure").apply {
         if (!exists()) mkdirs()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sharedSecureNotesDir() =
+        File(Environment.getExternalStorageDirectory(), "LOST/Zipher2.0")
+
+    val localNotesDirectoryPath: String
+        get() = sharedSecureNotesDir().absolutePath
+
+    fun hasSharedStorageAccess(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+
+    private fun activeSecureNotesDir(): File {
+        val directory = if (hasSharedStorageAccess()) sharedSecureNotesDir() else privateSecureNotesDir
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Could not create local notes folder: ${directory.absolutePath}")
+        }
+        return directory
+    }
+
+    suspend fun moveNotesToSharedStorage(): Int = withContext(Dispatchers.IO) {
+        if (!hasSharedStorageAccess()) {
+            throw SecurityException("Allow Manage all files access before moving local files.")
+        }
+
+        val destinationDir = sharedSecureNotesDir()
+        if (!destinationDir.exists() && !destinationDir.mkdirs() && !destinationDir.isDirectory) {
+            throw IOException("Could not create accessible folder: ${destinationDir.absolutePath}")
+        }
+
+        var movedCount = 0
+        for (note in noteDao.getAllNotes()) {
+            val source = File(note.localFilePath)
+            if (source.canonicalFile.parentFile == destinationDir.canonicalFile) continue
+            if (!source.isFile) {
+                throw IOException("Could not find local encrypted file for '${note.title}'.")
+            }
+
+            val target = File(destinationDir, "${note.id}.zip")
+            val temporary = File(destinationDir, "${note.id}.zip.migrating")
+            try {
+                source.inputStream().use { input ->
+                    temporary.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (temporary.length() != source.length()) {
+                    throw IOException("Could not verify copied file for '${note.title}'.")
+                }
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Could not replace the accessible copy for '${note.title}'.")
+                }
+                if (!temporary.renameTo(target)) {
+                    throw IOException("Could not finish moving '${note.title}' to shared storage.")
+                }
+
+                noteDao.insertNote(note.copy(localFilePath = target.absolutePath))
+                if (!source.delete()) {
+                    Log.w("NoteRepository", "Migrated note but could not remove private copy: ${source.absolutePath}")
+                }
+                movedCount++
+            } catch (e: Exception) {
+                temporary.delete()
+                throw e
+            }
+        }
+        movedCount
     }
 
     // Hot flow of event banners for completed Google Drive uploads
@@ -32,18 +102,34 @@ class NoteRepository(
 
     val allNotes: Flow<List<NoteEntity>> = noteDao.getAllNotesFlow()
 
-    // Encrypts string note, zips it with password using Zip4J, and saves locally in filesDir
+    private fun remoteBackupName(note: NoteEntity): String {
+        val safeTitle = note.title.trim()
+            .ifEmpty { "Untitled" }
+            .replace(Regex("""[\\/:*?"<>|]"""), "_")
+            .take(180)
+        val timestamp = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.US)
+            .format(Date(note.lastModified))
+        return "$safeTitle-$timestamp.zip"
+    }
+
+    private fun titleFromRemoteBackupName(name: String): String {
+        return name.removeSuffix(".zip")
+            .replace(Regex("-\\d{4}-\\d{2}-\\d{2}-\\d{2}-\\d{2}-\\d{2}$"), "")
+    }
+
+    // Encrypts string note and saves it in the active secure storage folder.
     suspend fun saveNote(
         noteId: String?,
         title: String,
         content: String,
         masterPassword: String
     ): NoteEntity = withContext(Dispatchers.IO) {
+        val existingNote = noteId?.let { noteDao.getNoteById(it) }
         val id = noteId ?: UUID.randomUUID().toString()
         val cleanTitle = title.trim().ifEmpty { "Untitled" }
         // Ensure name finishes with .zip
         val fileName = "$id.zip"
-        val zipFile = File(secureNotesDir, fileName)
+        val zipFile = File(activeSecureNotesDir(), fileName)
 
         // Delete previous if editing
         if (zipFile.exists()) {
@@ -71,7 +157,8 @@ class NoteRepository(
             title = cleanTitle,
             localFilePath = zipFile.absolutePath,
             lastModified = System.currentTimeMillis(),
-            isSynced = false
+            isSynced = false,
+            driveFileId = existingNote?.driveFileId
         )
 
         // Update local database
@@ -84,11 +171,11 @@ class NoteRepository(
     }
 
     // Inspects zip entries to retrieve the filename of the inner payload
-    suspend fun getZipInnerFileName(note: NoteEntity, masterPassword: String): String? = withContext(Dispatchers.IO) {
+    suspend fun getZipInnerFileName(note: NoteEntity, masterPassword: String? = null): String? = withContext(Dispatchers.IO) {
         val zipFile = File(note.localFilePath)
         if (!zipFile.exists()) return@withContext null
         try {
-            val zip = ZipFile(zipFile, masterPassword.toCharArray())
+            val zip = masterPassword?.let { ZipFile(zipFile, it.toCharArray()) } ?: ZipFile(zipFile)
             val headers = zip.fileHeaders
             if (headers.isNotEmpty()) {
                 return@withContext headers[0].fileName
@@ -145,9 +232,10 @@ class NoteRepository(
         originalFileName: String,
         masterPassword: String
     ): NoteEntity = withContext(Dispatchers.IO) {
+        val existingNote = noteId?.let { noteDao.getNoteById(it) }
         val id = noteId ?: UUID.randomUUID().toString()
         val zipFileName = "$id.zip"
-        val zipFile = File(secureNotesDir, zipFileName)
+        val zipFile = File(activeSecureNotesDir(), zipFileName)
 
         if (zipFile.exists()) {
             zipFile.delete()
@@ -172,7 +260,8 @@ class NoteRepository(
             title = title,
             localFilePath = zipFile.absolutePath,
             lastModified = System.currentTimeMillis(),
-            isSynced = false
+            isSynced = false,
+            driveFileId = existingNote?.driveFileId
         )
 
         noteDao.insertNote(noteEntity)
@@ -206,11 +295,24 @@ class NoteRepository(
         }
     }
 
-    // Delete notes local + remote if possible
-    suspend fun deleteNote(note: NoteEntity) = withContext(Dispatchers.IO) {
+    suspend fun deleteNote(note: NoteEntity, deleteFromCloud: Boolean) = withContext(Dispatchers.IO) {
+        if (deleteFromCloud) {
+            val remoteFileId = note.driveFileId
+                ?: throw IOException("This note has no linked Google Drive backup.")
+            if (!syncManager.deleteRemoteFile(remoteFileId)) {
+                throw IOException("Could not delete the Google Drive copy. The local note was kept.")
+            }
+        }
+
         val file = File(note.localFilePath)
-        if (file.exists()) {
-            file.delete()
+        if (file.exists() && !file.delete()) {
+            throw IOException(
+                if (deleteFromCloud) {
+                    "The Drive copy was deleted, but the local file could not be removed."
+                } else {
+                    "The local file could not be removed."
+                }
+            )
         }
         noteDao.deleteNote(note)
     }
@@ -223,7 +325,11 @@ class NoteRepository(
         if (!localFile.exists()) return
 
         try {
-            val remoteId = syncManager.uploadZipFile(localFile, note.driveFileId)
+            val remoteId = syncManager.uploadZipFile(
+                localFile,
+                note.driveFileId,
+                remoteBackupName(note)
+            )
             if (remoteId != null) {
                 val updatedNote = note.copy(
                     isSynced = true,
@@ -256,18 +362,20 @@ class NoteRepository(
             for (remote in remoteFiles) {
                 // If remote is not found in local db, download it
                 val correspondingLocal = localNotes.find { 
-                    it.driveFileId == remote.id || "${it.id}.zip" == remote.name 
+                    it.driveFileId == remote.id ||
+                        "${it.id}.zip" == remote.name ||
+                        remoteBackupName(it) == remote.name
                 }
 
                 if (correspondingLocal == null) {
-                    val targetFile = File(secureNotesDir, remote.name)
+                    val targetFile = File(activeSecureNotesDir(), remote.name)
                     val success = syncManager.downloadZipFile(remote.id, targetFile)
                     if (success) {
                         val id = remote.name.removeSuffix(".zip")
                         // Peek title inside zip metadata or default
                         val noteEntity = NoteEntity(
                             id = id,
-                            title = remote.name.replace(".zip", ""),
+                            title = titleFromRemoteBackupName(remote.name),
                             localFilePath = targetFile.absolutePath,
                             lastModified = remote.lastModified,
                             isSynced = true,
@@ -299,12 +407,18 @@ class NoteRepository(
                 if (!file.exists()) continue
 
                 val correspondingRemote = remoteFiles.find { 
-                    it.id == local.driveFileId || it.name == file.name 
+                    it.id == local.driveFileId ||
+                        it.name == file.name ||
+                        it.name == remoteBackupName(local)
                 }
 
                 if (correspondingRemote == null || local.lastModified > correspondingRemote.lastModified) {
                     // Upload or Update
-                    val remoteId = syncManager.uploadZipFile(file, local.driveFileId ?: correspondingRemote?.id)
+                    val remoteId = syncManager.uploadZipFile(
+                        file,
+                        local.driveFileId ?: correspondingRemote?.id,
+                        remoteBackupName(local)
+                    )
                     if (remoteId != null) {
                         val updated = local.copy(
                             isSynced = true,

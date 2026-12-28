@@ -170,7 +170,7 @@ fun AuthScreen(
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Shield Lock",
-                    tint = Color(0xFFF43F5E), // Rose 500
+                    tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(48.dp)
                 )
 
@@ -215,7 +215,7 @@ fun AuthScreen(
                             .size(16.dp)
                             .clip(CircleShape)
                             .background(
-                                if (isActive) Color(0xFF38BDF8) else Color(0xFF334155)
+                                if (isActive) MaterialTheme.colorScheme.primary else Color(0xFF334155)
                             )
                     )
                 }
@@ -260,7 +260,7 @@ fun AuthScreen(
                             Icon(
                                 imageVector = Icons.Default.Fingerprint,
                                 contentDescription = "Biometrics Key",
-                                tint = Color(0xFF38BDF8),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(36.dp)
                             )
                         }

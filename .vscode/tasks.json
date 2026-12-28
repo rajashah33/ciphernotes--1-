@@ -38,7 +38,7 @@
                 "am",
                 "start",
                 "-n",
-                "com.aistudio.ciphernotes.vdfbax/com.example.MainActivity",
+                "com.aistudio.ciphernotes.vdfbax.debug/com.example.MainActivity",
                 "-a",
                 "android.intent.action.MAIN",
                 "-c",

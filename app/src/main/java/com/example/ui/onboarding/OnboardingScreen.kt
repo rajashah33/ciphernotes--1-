@@ -61,13 +61,13 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .size(100.dp)
                     .clip(RoundedCornerShape(32.dp))
-                    .background(Color(0xFF38BDF8).copy(alpha = 0.15f)),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CloudQueue,
                     contentDescription = "Cloud Backup Icon",
-                    tint = Color(0xFF38BDF8),
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(52.dp)
                 )
             }
@@ -108,7 +108,7 @@ fun OnboardingScreen(
                     .height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF0EA5E9), // Sky 500
+                    containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White
                 )
             ) {
@@ -134,7 +134,7 @@ fun OnboardingScreen(
                     width = 1.dp
                 ),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = Color(0xFF38BDF8)
+                    contentColor = MaterialTheme.colorScheme.primary
                 )
             ) {
                 Text(

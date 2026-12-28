@@ -13,25 +13,27 @@ import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme =
   darkColorScheme(
-    primary = Sky400,
-    secondary = Slate700,
-    tertiary = Rose500,
-    background = Slate900,
-    surface = Slate800,
+    primary = DeepTealLight,
+    secondary = Color(0xFF2D3B35),
+    tertiary = DeepTealPale,
+    background = Color(0xFF0D1714),
+    surface = Color(0xFF16221E),
+    surfaceVariant = Color(0xFF101A17),
     onPrimary = Color.Black,
     onSecondary = Color.White,
-    onTertiary = Color.White,
+    onTertiary = Color.Black,
     onBackground = Color.White,
     onSurface = Color.White
   )
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = Sky500,
-    secondary = Slate100,
-    tertiary = Rose500,
-    background = Color(0xFFF8FAFC), // Slate 50
+    primary = DeepTeal,
+    secondary = Color(0xFFE1E9E5),
+    tertiary = DeepTealDark,
+    background = Color(0xFFF5F8F6),
     surface = Color.White,
+    surfaceVariant = Color(0xFFE8EFEB),
     onPrimary = Color.White,
     onSecondary = Slate900,
     onTertiary = Color.White,
@@ -43,7 +45,7 @@ private val LightColorScheme =
 fun MyApplicationTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
   // Dynamic color is available on Android 12+
-  dynamicColor: Boolean = true,
+  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val colorScheme =

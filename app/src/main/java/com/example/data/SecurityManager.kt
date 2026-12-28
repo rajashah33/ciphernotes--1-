@@ -127,8 +127,20 @@ class SecurityManager(private val context: Context) {
             .remove("drive_access_token")
             .remove("drive_refresh_token")
             .remove("drive_expiry")
+            .remove("drive_account_email")
             .apply()
     }
+
+    fun saveDriveAccountEmail(email: String) {
+        sharedPrefs.edit().putString("drive_account_email", email).apply()
+    }
+
+    fun clearDriveAccountEmail() {
+        sharedPrefs.edit().remove("drive_account_email").apply()
+    }
+
+    fun getDriveAccountEmail(): String? =
+        sharedPrefs.getString("drive_account_email", null)
 
     // Helper crypto routines
     private fun generateSalt(): String {
