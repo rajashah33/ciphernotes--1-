@@ -22,15 +22,17 @@ android {
 
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/ciphernotes-release.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = "ciphernotes-release"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
   }
 
   buildTypes {
+    debug {
+    }
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
@@ -84,6 +86,7 @@ dependencies {
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.security.crypto)
   implementation(libs.zip4j)
+  implementation(libs.play.services.auth)
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

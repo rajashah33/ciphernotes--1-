@@ -51,6 +51,25 @@ If you prefer running commands manually, open the integrated terminal in VS Code
 
 ---
 
+## ⚠️ Troubleshooting Local Setup Errors
+
+### 1. Error: `no main manifest attribute, in ... gradle-wrapper.jar`
+* **Why this happens**: This occurs if you attempt to launch or run the `.jar` file directly using `java -jar gradle-wrapper.jar`. 
+* **The Solution**: **Do not run the `.jar` archive directly!** 
+  * The `gradle-wrapper.jar` is a background helper library. It is designed to be executed only by calling the build scripts located in the root folder of the project.
+  * In the Command Prompt or PowerShell at the **root directory** of your project (e.g. `C:\Users\Raja\Downloads\ciphernotes\`), run:
+    ```cmd
+    gradlew.bat assembleDebug
+    ```
+    or in VS Code, simply press **`F5`** to launch the automated build task, which calls this script for you correctly.
+
+### 2. Supported SDK Configurations (Downgraded to Android 14 / API 34)
+* **What we did**: Because you have Android SDK Platforms **33 and 34** installed on your PC, we have changed the `compileSdk` and `targetSdk` configurations in `app/build.gradle.kts` to target **API 34** directly.
+* **How we did it**: We downgraded the specific dependency versions (e.g., `androidx.core:core-ktx` and `androidx.activity:activity-compose`) inside the version catalog (`gradle/libs.versions.toml`) to their corresponding stable releases that support compiling under Android SDK Platform 34.
+* **The Result**: You do not have to download SDK 36! The project will load, build, and deploy locally using your existing, offline **Android SDK Platform 34** immediately.
+
+---
+
 ## 🔒 Deep Dive: Cryptographic & Architecture FAQs
 
 ### 1. How are you encrypting and decrypting files?
@@ -97,10 +116,29 @@ If you prefer running commands manually, open the integrated terminal in VS Code
   * Quick Font-cycler allowing you to instantly switch between dynamic Sans, Monospace, Serif, and cursive styles.
 
 ### 5. Does Google Drive syncing not require a GD Project creation/JSON?
-* **For standard development and local emulator use**: By default, the app is configured to leverage Google's secure OAuth consent layer.
-* **When deploying to production**: Yes, to distribute the app broadly, you will need to register your SHA-1 key sign in Google Cloud Console and generate a standard API Project scope. Feel free to configure your custom app credentials and supply them directly.
+* Google Drive authorization uses Google Play services' Android authorization flow and requests the `drive.file` scope. This app does not read an OAuth client ID from `strings.xml`, and does not use a Web OAuth client or Google Services JSON for this flow.
+* Configure Google Cloud with the Android package name and signing-certificate SHA-1 for each build certificate you distribute. The Drive API must be enabled and the OAuth consent screen configured for the intended audience.
 
-### 6. Are you zipping the file or the folder?
+### 6. Guide: Connecting your Google Cloud Project "ZipherDrive" to the App (Debug & Release)
+
+Create an Android OAuth client for each signing certificate used by the app. Each client is matched to the app's package name and certificate SHA-1; its client ID is not added to the app.
+
+#### Step A: Configure your Google Cloud Project (ZipherDrive)
+1. Go to the [Google Cloud Console](https://console.cloud.google.com).
+2. Select your project **ZipherDrive** from the top-left project dropdown.
+3. Search for **Google Drive API** and click **Enable**.
+4. Navigate to **APIs & Services > OAuth consent screen**:
+   * Complete the app details and configure its audience.
+   * The app requests the `https://www.googleapis.com/auth/drive.file` scope. Configure the consent screen and verification requirements for that scope.
+   * If the app is in Testing, add the Google accounts that will test it as test users.
+5. Navigate to **APIs & Services > Credentials** and create an **OAuth client ID** with application type **Android** for each signing certificate:
+   * Package name: `com.aistudio.ciphernotes.vdfbax`
+   * SHA-1: the fingerprint for that build's signing certificate.
+   * Create separate Android clients for debug, direct-release, or Play App Signing certificates as applicable.
+
+---
+
+### 7. Are you zipping the file or the folder?
 * We **zip the files individually**, not folders.
 * Each secure record in your SQLite database correspond directly to a single encrypted `.zip` archive on your local disk containing its exact payload (e.g., `note.txt` for textual formats, or the original custom file signature e.g., `my_photo.png` for imported external records).
 * Doing so keeps the database highly structured and allows the app to perform granular synchronization operations.

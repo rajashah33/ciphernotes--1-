@@ -1,7 +1,8 @@
 package com.example.ui.onboarding
 
-import android.content.Intent
-import android.net.Uri
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,8 +29,11 @@ fun OnboardingScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showAuthCodeDialog by remember { mutableStateOf(false) }
-    var authCodeInput by remember { mutableStateOf("") }
+    val authorizationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.handleGoogleDriveAuthorizationResult(result.resultCode, result.data)
+    }
     
     Box(
         modifier = modifier
@@ -81,7 +85,7 @@ fun OnboardingScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "CipherNotes encrypts your notebooks offline into password-protected ZIP folders. Connect your Google Drive to back up your notes securely across all devices.",
+                text = "zipher2.0 encrypts your notebooks offline into password-protected ZIP folders. Connect your Google Drive to back up your notes securely across all devices.",
                 fontSize = 15.sp,
                 color = Color(0xFF94A3B8), // Slate 40
                 lineHeight = 22.sp,
@@ -94,10 +98,10 @@ fun OnboardingScreen(
             // Main Actions Board
             Button(
                 onClick = {
-                    val authUrl = viewModel.getGoogleOAuthUrl()
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
-                    context.startActivity(intent)
-                    showAuthCodeDialog = true
+                    val activity = context as? Activity
+                    if (activity != null) {
+                        viewModel.startGoogleDriveAuthorization(activity, authorizationLauncher)
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -150,54 +154,5 @@ fun OnboardingScreen(
             )
         }
 
-        if (showAuthCodeDialog) {
-            AlertDialog(
-                onDismissRequest = { showAuthCodeDialog = false },
-                title = { Text("Complete OAuth Sync", color = Color.White) },
-                text = {
-                    Column {
-                        Text(
-                            "Enter the response authorization code received from standard Google Authorization screen below:",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 14.sp
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        OutlinedTextField(
-                            value = authCodeInput,
-                            onValueChange = { authCodeInput = it },
-                            placeholder = { Text("Code") },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedContainerColor = Color(0xFF1E293B),
-                                unfocusedContainerColor = Color(0xFF1E293B)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (authCodeInput.isNotBlank()) {
-                                viewModel.connectGoogleDrive(authCodeInput.trim())
-                                showAuthCodeDialog = false
-                                onNavigateToAuth()
-                            }
-                        }
-                    ) {
-                        Text("Verify & Connect")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAuthCodeDialog = false }) {
-                        Text("Cancel")
-                    }
-                },
-                containerColor = Color(0xFF0F172A),
-                shape = RoundedCornerShape(24.dp)
-            )
-        }
     }
 }

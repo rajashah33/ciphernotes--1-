@@ -115,7 +115,7 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "CipherNotes",
+                        text = "zipher2.0",
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )

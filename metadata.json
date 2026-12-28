@@ -1,5 +1,5 @@
 {
-  "name": "CipherNotes",
+  "name": "zipher2.0",
   "description": "Sleek, secure text notes encrypted locally in password-protected ZIP format and synced with Google Drive.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

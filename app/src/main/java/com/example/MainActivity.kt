@@ -25,11 +25,14 @@ import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : FragmentActivity() {
+    private lateinit var notesViewModel: NotesViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             val notesViewModel: NotesViewModel = viewModel()
+            this.notesViewModel = notesViewModel
             val isDarkMode by notesViewModel.isDarkMode.collectAsState()
             val isDriveConnected by notesViewModel.isGoogleDriveConnected.collectAsState()
             val hasPinSet by notesViewModel.hasPinSet.collectAsState()
@@ -99,5 +102,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+
     }
 }

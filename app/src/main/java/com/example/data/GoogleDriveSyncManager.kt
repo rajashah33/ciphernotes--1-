@@ -1,7 +1,15 @@
 package com.example.data
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.util.Log
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -24,9 +32,6 @@ class GoogleDriveSyncManager(
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    // Configuration - user can define client id in secrets
-    private val clientId = "849c0b43-a95b-495e-8870-d206e8d3c39a.apps.googleusercontent.com" // custom client id
-    
     // In secure mode we back up either to actual Google Drive or to a local simulate cloud space (Sandbox)
     // when real Google API is not yet registered.
     var isSandboxMode: Boolean
@@ -39,52 +44,74 @@ class GoogleDriveSyncManager(
             }
         }
 
-    fun getOAuthUrl(): String {
-        val redirectUri = "https://accounts.google.com/o/oauth2/approval"
-        return "https://accounts.google.com/o/oauth2/v2/auth?" +
-                "client_id=$clientId&" +
-                "redirect_uri=$redirectUri&" +
-                "response_type=code&" +
-                "scope=https://www.googleapis.com/auth/drive.file&" +
-                "access_type=offline&" +
-                "prompt=consent"
-    }
-
-    suspend fun exchangeCodeForToken(code: String): Boolean = withContext(Dispatchers.IO) {
-        if (code == "sandbox") {
-            isSandboxMode = true
-            return@withContext true
-        }
-
-        val mediaType = "application/x-www-form-urlencoded".toMediaType()
-        val requestBody = "code=$code&" +
-                "client_id=$clientId&" +
-                "redirect_uri=https://accounts.google.com/o/oauth2/approval&" +
-                "grant_type=authorization_code"
-        
-        val request = Request.Builder()
-            .url("https://oauth2.googleapis.com/token")
-            .post(requestBody.toRequestBody(mediaType))
+    fun startAuthorization(
+        activity: Activity,
+        launcher: ActivityResultLauncher<IntentSenderRequest>,
+        callback: (Boolean) -> Unit
+    ) {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file")))
             .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    val bodyString = response.body?.string() ?: return@withContext false
-                    val json = JSONObject(bodyString)
-                    val accessToken = json.getString("access_token")
-                    val refreshToken = json.optString("refresh_token", "")
-                    val expiresIn = json.getLong("expires_in")
-                    val expiryTime = System.currentTimeMillis() + (expiresIn * 1000)
-                    
-                    securityManager.saveDriveTokens(accessToken, refreshToken, expiryTime)
-                    return@withContext true
+        Identity.getAuthorizationClient(activity)
+            .authorize(request)
+            .addOnSuccessListener { result ->
+                if (result.hasResolution()) {
+                    result.pendingIntent?.let {
+                        launcher.launch(IntentSenderRequest.Builder(it.intentSender).build())
+                    }
+                } else {
+                    saveAuthorizationResult(result.accessToken, callback)
                 }
             }
-        } catch (e: Exception) {
-            Log.e("GDriveSync", "Error exchanging code", e)
+            .addOnFailureListener { exception ->
+                Log.e("GDriveSync", "Authorization failed", exception)
+                callback(false)
+            }
+    }
+
+    fun handleAuthorizationResult(
+        resultCode: Int,
+        intent: Intent?,
+        callback: (Boolean) -> Unit
+    ) {
+        if (resultCode == android.app.Activity.RESULT_CANCELED) {
+            Log.w("GDriveSync", "Authorization canceled")
+            callback(false)
+            return
         }
-        return@withContext false
+
+        try {
+            val result = Identity.getAuthorizationClient(context)
+                .getAuthorizationResultFromIntent(intent)
+            val grantedScopes = result.grantedScopes
+            Log.d("GDriveSync", "Granted scopes: $grantedScopes")
+            saveAuthorizationResult(result.accessToken, callback)
+        } catch (exception: ApiException) {
+            Log.e(
+                "GDriveSync",
+                "Authorization result failed: statusCode=${exception.statusCode}, message=${exception.message}",
+                exception
+            )
+            callback(false)
+        } catch (exception: Exception) {
+            Log.e("GDriveSync", "Authorization result parsing failed", exception)
+            callback(false)
+        }
+    }
+
+    private fun saveAuthorizationResult(accessToken: String?, callback: ((Boolean) -> Unit)? = null) {
+        if (accessToken.isNullOrBlank()) {
+            callback?.invoke(false)
+            return
+        }
+
+        securityManager.saveDriveTokens(
+            accessToken,
+            null,
+            System.currentTimeMillis() + 55 * 60 * 1000
+        )
+        callback?.invoke(true)
     }
 
     private suspend fun getFreshestAccessToken(): String? = withContext(Dispatchers.IO) {
@@ -98,33 +125,9 @@ class GoogleDriveSyncManager(
     }
 
     private suspend fun refreshAccessToken(refreshToken: String): String? = withContext(Dispatchers.IO) {
-        val mediaType = "application/x-www-form-urlencoded".toMediaType()
-        val requestBody = "client_id=$clientId&" +
-                "refresh_token=$refreshToken&" +
-                "grant_type=refresh_token"
-
-        val request = Request.Builder()
-            .url("https://oauth2.googleapis.com/token")
-            .post(requestBody.toRequestBody(mediaType))
-            .build()
-
-        try {
-            client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    val bodyString = response.body?.string() ?: return@withContext null
-                    val json = JSONObject(bodyString)
-                    val accessToken = json.getString("access_token")
-                    val expiresIn = json.getLong("expires_in")
-                    val expiryTime = System.currentTimeMillis() + (expiresIn * 1000)
-                    
-                    securityManager.saveDriveTokens(accessToken, null, expiryTime)
-                    return@withContext accessToken
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("GDriveSync", "Error refreshing token", e)
-        }
-        return@withContext null
+        securityManager.clearDriveTokens()
+        Log.w("GDriveSync", "Native Google authorization access token expired; re-authorize required")
+        null
     }
 
     // Creates our specific folder inside the parent folder or returns its ID
@@ -133,7 +136,7 @@ class GoogleDriveSyncManager(
 
         // Step 1: Search if folder exists
         val queryUrl = "https://www.googleapis.com/drive/v3/files?" +
-                "q=name='CipherNotes_Backups'+and+mimeType='application/vnd.google-apps.folder'+and+trashed=false&" +
+                "q=name='zipher2.0_Backups'+and+mimeType='application/vnd.google-apps.folder'+and+trashed=false&" +
                 "spaces=drive"
         
         val searchRequest = Request.Builder()
@@ -157,7 +160,7 @@ class GoogleDriveSyncManager(
             val createUrl = "https://www.googleapis.com/drive/v3/files"
             val mediaType = "application/json; charset=utf-8".toMediaType()
             val metadata = JSONObject().apply {
-                put("name", "CipherNotes_Backups")
+                put("name", "zipher2.0_Backups")
                 put("mimeType", "application/vnd.google-apps.folder")
             }
 
@@ -204,7 +207,7 @@ class GoogleDriveSyncManager(
 
         try {
             // Construct Google Drive Multipart request
-            val boundary = "CipherNotesBoundary"
+            val boundary = "zipher2.0Boundary"
             val metadata = JSONObject().apply {
                 put("name", file.name)
                 // If remoteFileId is not set, we add it to our backup folder

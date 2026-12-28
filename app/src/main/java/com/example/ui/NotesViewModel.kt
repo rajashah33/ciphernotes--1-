@@ -1,7 +1,11 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.util.Log
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
@@ -140,15 +144,36 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     // Sync Actions
     fun connectGoogleDrive(code: String) {
         viewModelScope.launch {
-            val success = syncManager.exchangeCodeForToken(code)
-            if (success) {
-                _isGoogleDriveConnected.value = true
+            _statusMessage.emit("Use the browser authorization flow to connect Google Drive.")
+        }
+    }
+
+    fun startGoogleDriveAuthorization(
+        activity: Activity,
+        launcher: ActivityResultLauncher<IntentSenderRequest>
+    ) {
+        syncManager.startAuthorization(activity, launcher) { success ->
+            handleGoogleDriveAuthorizationResult(success)
+        }
+    }
+
+    fun handleGoogleDriveAuthorizationResult(success: Boolean) {
+        if (success) {
+            _isGoogleDriveConnected.value = true
+            viewModelScope.launch {
                 _statusMessage.emit("Google Drive synced successfully!")
-                // Run an initial sync automatically on first connect
-                runDriveSync()
-            } else {
+            }
+            runDriveSync()
+        } else {
+            viewModelScope.launch {
                 _statusMessage.emit("Failed to authorize Google Drive.")
             }
+        }
+    }
+
+    fun handleGoogleDriveAuthorizationResult(resultCode: Int, intent: Intent?) {
+        syncManager.handleAuthorizationResult(resultCode, intent) { success ->
+            handleGoogleDriveAuthorizationResult(success)
         }
     }
 
@@ -189,10 +214,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun getGoogleOAuthUrl(): String {
-        return syncManager.getOAuthUrl()
     }
 
     // Note Editor Operations
